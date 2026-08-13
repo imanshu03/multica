@@ -2686,6 +2686,22 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		)
 	}
 
+	// Workspace-level local directory — the folder every agent task in this
+	// workspace runs inside on the claiming machine. Resolved server-side for
+	// exactly this runtime's daemon_id so the response never carries another
+	// member's filesystem layout. The daemon treats it as the default and
+	// still prefers a project `local_directory` resource pinned to the same
+	// daemon; absent a row, the task keeps the managed per-task workdir.
+	if runtime.DaemonID.Valid {
+		if dir := h.localDirectoryForDaemon(r.Context(), parseUUID(resp.WorkspaceID), runtime.DaemonID.String); dir != nil {
+			resp.WorkspaceLocalDirectory = &WorkspaceLocalDirectoryData{
+				LocalPath: dir.LocalPath,
+				DaemonID:  dir.DaemonID,
+				Label:     dir.Label.String,
+			}
+		}
+	}
+
 	return resp, deliveredCommentIDs, agentSkillCount, builtinSkillCount, nil
 }
 
@@ -3111,10 +3127,14 @@ func (h *Handler) ReportTaskProgress(w http.ResponseWriter, r *http.Request) {
 
 // CompleteTask marks a running task as completed.
 type TaskCompleteRequest struct {
-	PRURL     string `json:"pr_url"`
-	Output    string `json:"output"`
-	SessionID string `json:"session_id"` // Claude session ID for future resumption
-	WorkDir   string `json:"work_dir"`   // working directory used during execution
+	// PullRequests are the pull requests the daemon observed this run open,
+	// detected with `gh` in the task workdir. They are how a deployment with no
+	// GitHub App links an agent's PR to its issue. Replaces the never-written
+	// pr_url field.
+	PullRequests []AgentPRDescriptor `json:"pull_requests,omitempty"`
+	Output       string              `json:"output"`
+	SessionID    string              `json:"session_id"` // Claude session ID for future resumption
+	WorkDir      string              `json:"work_dir"`   // working directory used during execution
 	// SessionRolloutMissing: the daemon withheld this task's Codex session
 	// because its rollout was missing (MUL-5305). Clear the resume pointer and
 	// flag the continuity gap for the next claim.
@@ -3208,6 +3228,12 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("complete task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
+
+	// Link any pull request this run opened to the issue it came from. The
+	// task→issue mapping is authoritative here, so unlike the webhook path this
+	// needs no identifier in the branch or title. Best-effort by design: see
+	// linkAgentPullRequests on why a failure must not fail the callback.
+	h.linkAgentPullRequests(r.Context(), parseUUID(workspaceID), task.IssueID, task.AgentID, req.PullRequests)
 
 	slog.Info("task completed", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
@@ -3798,10 +3824,14 @@ func (h *Handler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 
 // FailTask marks a running task as failed.
 type TaskFailRequest struct {
-	Error         string `json:"error"`
-	SessionID     string `json:"session_id,omitempty"`
-	WorkDir       string `json:"work_dir,omitempty"`
-	FailureReason string `json:"failure_reason,omitempty"`
+	// PullRequests: a run can open a PR and still end non-completed (idle
+	// watchdog, late cancellation). The link must survive that, so the
+	// descriptors ride the failure payload too.
+	PullRequests  []AgentPRDescriptor `json:"pull_requests,omitempty"`
+	Error         string              `json:"error"`
+	SessionID     string              `json:"session_id,omitempty"`
+	WorkDir       string              `json:"work_dir,omitempty"`
+	FailureReason string              `json:"failure_reason,omitempty"`
 	// SessionRolloutMissing: the daemon withheld this task's Codex session
 	// because its rollout was missing (MUL-5305). Clear the resume pointer and
 	// flag the continuity gap for the next claim.
@@ -3863,6 +3893,10 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("fail task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
+
+	// A failed run can still have opened a PR before it timed out or was
+	// cancelled; link it anyway.
+	h.linkAgentPullRequests(r.Context(), parseUUID(workspaceID), task.IssueID, task.AgentID, req.PullRequests)
 
 	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", req.Error, "failure_reason", req.FailureReason)
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))

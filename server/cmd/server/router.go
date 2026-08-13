@@ -1160,6 +1160,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/runtime-profiles", h.ListRuntimeProfiles)
 					r.Get("/runtime-profiles/{profileId}", h.GetRuntimeProfile)
 					r.Get("/plugins", h.ListPlugins)
+					// Workspace local directory — the folder agent tasks run
+					// inside on one machine. Member-level rather than
+					// admin-gated: the handlers require the caller to own the
+					// daemon, because the value is a path on that person's own
+					// computer (see requireOwnedDaemon).
+					r.Get("/local-directories", h.ListWorkspaceLocalDirectories)
+					r.Put("/local-directories/{daemonId}", h.UpsertWorkspaceLocalDirectory)
+					r.Delete("/local-directories/{daemonId}", h.DeleteWorkspaceLocalDirectory)
+					// Local repositories — the on-disk counterpart of the
+					// workspace's git repositories. Reading is member-level
+					// (it is a catalogue projects attach from); each write
+					// handler requires the caller to own the machine the path
+					// lives on.
+					r.Get("/local-repositories", h.ListWorkspaceLocalRepositories)
+					r.Post("/local-repositories", h.CreateWorkspaceLocalRepository)
+					r.Patch("/local-repositories/{repoId}", h.RenameWorkspaceLocalRepository)
+					r.Delete("/local-repositories/{repoId}", h.DeleteWorkspaceLocalRepository)
 				})
 				// Admin-level access
 				r.Group(func(r chi.Router) {

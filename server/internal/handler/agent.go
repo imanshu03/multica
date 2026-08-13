@@ -289,6 +289,17 @@ type ProjectResourceData struct {
 	Label        string          `json:"label,omitempty"`
 }
 
+// WorkspaceLocalDirectoryData is the workspace-scoped folder the claiming
+// daemon should run this task inside. The server resolves it for exactly the
+// claiming runtime's daemon_id, so a daemon never sees another machine's path.
+// DaemonID travels with it so the daemon can re-check the assignment is its
+// own before running anything in there.
+type WorkspaceLocalDirectoryData struct {
+	LocalPath string `json:"local_path"`
+	DaemonID  string `json:"daemon_id"`
+	Label     string `json:"label,omitempty"`
+}
+
 // ConnectedAppData keeps the daemon-claim wire field local to handler types
 // while sharing the canonical JSON shape with the runtime app metadata package.
 type ConnectedAppData = runtimeapps.ConnectedApp
@@ -305,31 +316,37 @@ type AgentTaskResponse struct {
 	// as `## Workspace Context` so every agent running in this workspace —
 	// regardless of issue / chat / autopilot / quick-create — sees the same
 	// shared context. Empty when the workspace owner hasn't set it.
-	WorkspaceContext   string                `json:"workspace_context,omitempty"`
-	ThreadName         string                `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
-	Status             string                `json:"status"`
-	Priority           int32                 `json:"priority"`
-	DispatchedAt       *string               `json:"dispatched_at"`
-	StartedAt          *string               `json:"started_at"`
-	CompletedAt        *string               `json:"completed_at"`
-	Result             any                   `json:"result"`
-	Error              *string               `json:"error"`
-	FailureReason      string                `json:"failure_reason,omitempty"` // see TaskService.MaybeRetryFailedTask
-	Attempt            int32                 `json:"attempt"`
-	MaxAttempts        int32                 `json:"max_attempts"`
-	ParentTaskID       *string               `json:"parent_task_id,omitempty"`
-	IsLeaderTask       bool                  `json:"is_leader_task,omitempty"`
-	LeaderRoleResolved bool                  `json:"leader_role_resolved,omitempty"` // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
-	Agent              *TaskAgentData        `json:"agent,omitempty"`
-	ConnectedApps      []ConnectedAppData    `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
-	Repos              []RepoData            `json:"repos,omitempty"`
-	ProjectID          string                `json:"project_id,omitempty"`          // issue's project, when present
-	ProjectTitle       string                `json:"project_title,omitempty"`       // for surfacing in agent context
-	ProjectDescription string                `json:"project_description,omitempty"` // durable project-level context injected into the brief
-	ProjectResources   []ProjectResourceData `json:"project_resources,omitempty"`   // resources attached to the project
-	CreatedAt          string                `json:"created_at"`
-	PriorSessionID     string                `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
-	PriorWorkDir       string                `json:"prior_work_dir,omitempty"`   // work_dir from a previous task on same issue
+	WorkspaceContext string `json:"workspace_context,omitempty"`
+	// WorkspaceLocalDirectory is the workspace-wide folder this task runs
+	// inside on the claiming machine, when its owner configured one. It is the
+	// default for every task in the workspace; a project `local_directory`
+	// resource pinned to the same daemon supersedes it. Nil when the machine
+	// has no folder and the task uses the daemon-managed per-task workdir.
+	WorkspaceLocalDirectory *WorkspaceLocalDirectoryData `json:"workspace_local_directory,omitempty"`
+	ThreadName              string                       `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
+	Status                  string                       `json:"status"`
+	Priority                int32                        `json:"priority"`
+	DispatchedAt            *string                      `json:"dispatched_at"`
+	StartedAt               *string                      `json:"started_at"`
+	CompletedAt             *string                      `json:"completed_at"`
+	Result                  any                          `json:"result"`
+	Error                   *string                      `json:"error"`
+	FailureReason           string                       `json:"failure_reason,omitempty"` // see TaskService.MaybeRetryFailedTask
+	Attempt                 int32                        `json:"attempt"`
+	MaxAttempts             int32                        `json:"max_attempts"`
+	ParentTaskID            *string                      `json:"parent_task_id,omitempty"`
+	IsLeaderTask            bool                         `json:"is_leader_task,omitempty"`
+	LeaderRoleResolved      bool                         `json:"leader_role_resolved,omitempty"` // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
+	Agent                   *TaskAgentData               `json:"agent,omitempty"`
+	ConnectedApps           []ConnectedAppData           `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
+	Repos                   []RepoData                   `json:"repos,omitempty"`
+	ProjectID               string                       `json:"project_id,omitempty"`          // issue's project, when present
+	ProjectTitle            string                       `json:"project_title,omitempty"`       // for surfacing in agent context
+	ProjectDescription      string                       `json:"project_description,omitempty"` // durable project-level context injected into the brief
+	ProjectResources        []ProjectResourceData        `json:"project_resources,omitempty"`   // resources attached to the project
+	CreatedAt               string                       `json:"created_at"`
+	PriorSessionID          string                       `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
+	PriorWorkDir            string                       `json:"prior_work_dir,omitempty"`   // work_dir from a previous task on same issue
 	// PriorSessionResumeUnavailable is set when a more recent Codex session was
 	// withheld because its rollout was missing (MUL-5305); PriorSessionID (if
 	// any) is then an older fallback. The daemon surfaces the continuity gap in

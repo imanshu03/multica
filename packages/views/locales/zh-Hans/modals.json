@@ -132,6 +132,8 @@
     "local_daemon_offline": "Daemon 未运行——启动后才能绑定本地目录。",
     "local_pick": "选择目录…",
     "local_picking": "正在打开选择器…",
+    "local_none_onboarded": "还没有本地仓库。在设置 → 仓库中添加后，就能使用本机目录。",
+    "local_from_workspace": "来自该工作区的目录",
     "local_change": "更换目录…",
     "local_clear": "清除",
     "local_pick_failed": "无法打开目录选择器。",

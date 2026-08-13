@@ -141,6 +141,12 @@ import type {
   NotificationPreferences,
   GitHubPullRequest,
   ListGitHubInstallationsResponse,
+  ListWorkspaceLocalDirectoriesResponse,
+  UpsertWorkspaceLocalDirectoryRequest,
+  WorkspaceLocalDirectory,
+  ListWorkspaceLocalRepositoriesResponse,
+  CreateWorkspaceLocalRepositoryRequest,
+  WorkspaceLocalRepository,
   ListGitHubRepositoriesResponse,
   GitHubConnectResponse,
   ListVCSConnectionsResponse,
@@ -332,9 +338,17 @@ import {
   EMPTY_RESOURCE_LABELS_RESPONSE,
   GitHubConnectResponseSchema,
   ListGitHubInstallationsResponseSchema,
+  ListWorkspaceLocalDirectoriesResponseSchema,
+  WorkspaceLocalDirectorySchema,
+  ListWorkspaceLocalRepositoriesResponseSchema,
+  WorkspaceLocalRepositorySchema,
   ListGitHubRepositoriesResponseSchema,
   EMPTY_GITHUB_CONNECT_RESPONSE,
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
+  EMPTY_LIST_WORKSPACE_LOCAL_DIRECTORIES_RESPONSE,
+  EMPTY_WORKSPACE_LOCAL_DIRECTORY,
+  EMPTY_LIST_WORKSPACE_LOCAL_REPOSITORIES_RESPONSE,
+  EMPTY_WORKSPACE_LOCAL_REPOSITORY,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
@@ -2189,6 +2203,109 @@ export class ApiClient {
     await this.fetch(`/api/workspaces/${workspaceId}`, {
       method: "DELETE",
     });
+  }
+
+  // Workspace local directory — the folder agent tasks run inside, per machine.
+  // The server scopes every response to daemons the caller owns.
+  async listWorkspaceLocalDirectories(
+    workspaceId: string,
+  ): Promise<ListWorkspaceLocalDirectoriesResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/local-directories`,
+    );
+    return parseWithFallback(
+      raw,
+      ListWorkspaceLocalDirectoriesResponseSchema,
+      EMPTY_LIST_WORKSPACE_LOCAL_DIRECTORIES_RESPONSE,
+      { endpoint: "GET /api/workspaces/:id/local-directories" },
+    );
+  }
+
+  async upsertWorkspaceLocalDirectory(
+    workspaceId: string,
+    daemonId: string,
+    data: UpsertWorkspaceLocalDirectoryRequest,
+  ): Promise<WorkspaceLocalDirectory> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/local-directories/${encodeURIComponent(daemonId)}`,
+      { method: "PUT", body: JSON.stringify(data) },
+    );
+    return parseWithFallback(
+      raw,
+      WorkspaceLocalDirectorySchema,
+      { ...EMPTY_WORKSPACE_LOCAL_DIRECTORY, daemon_id: daemonId },
+      { endpoint: "PUT /api/workspaces/:id/local-directories/:daemonId" },
+    );
+  }
+
+  async deleteWorkspaceLocalDirectory(
+    workspaceId: string,
+    daemonId: string,
+  ): Promise<void> {
+    await this.fetch(
+      `/api/workspaces/${workspaceId}/local-directories/${encodeURIComponent(daemonId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  // Local repositories — folders on a machine, onboarded next to the git
+  // repositories in Workspace.repos. Reads are workspace-wide; the server
+  // restricts writes to the owner of the machine the path lives on.
+  async listWorkspaceLocalRepositories(
+    workspaceId: string,
+  ): Promise<ListWorkspaceLocalRepositoriesResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/local-repositories`,
+    );
+    return parseWithFallback(
+      raw,
+      ListWorkspaceLocalRepositoriesResponseSchema,
+      EMPTY_LIST_WORKSPACE_LOCAL_REPOSITORIES_RESPONSE,
+      { endpoint: "GET /api/workspaces/:id/local-repositories" },
+    );
+  }
+
+  async createWorkspaceLocalRepository(
+    workspaceId: string,
+    data: CreateWorkspaceLocalRepositoryRequest,
+  ): Promise<WorkspaceLocalRepository> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/local-repositories`,
+      { method: "POST", body: JSON.stringify(data) },
+    );
+    return parseWithFallback(
+      raw,
+      WorkspaceLocalRepositorySchema,
+      EMPTY_WORKSPACE_LOCAL_REPOSITORY,
+      { endpoint: "POST /api/workspaces/:id/local-repositories" },
+    );
+  }
+
+  async renameWorkspaceLocalRepository(
+    workspaceId: string,
+    repositoryId: string,
+    name: string,
+  ): Promise<WorkspaceLocalRepository> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/local-repositories/${repositoryId}`,
+      { method: "PATCH", body: JSON.stringify({ name }) },
+    );
+    return parseWithFallback(
+      raw,
+      WorkspaceLocalRepositorySchema,
+      EMPTY_WORKSPACE_LOCAL_REPOSITORY,
+      { endpoint: "PATCH /api/workspaces/:id/local-repositories/:repoId" },
+    );
+  }
+
+  async deleteWorkspaceLocalRepository(
+    workspaceId: string,
+    repositoryId: string,
+  ): Promise<void> {
+    await this.fetch(
+      `/api/workspaces/${workspaceId}/local-repositories/${repositoryId}`,
+      { method: "DELETE" },
+    );
   }
 
   // Skills

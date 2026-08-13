@@ -372,8 +372,11 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 	}, nil)
 }
 
-func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID string) error {
+func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID string, pullRequests []PRDescriptor) error {
 	body := map[string]any{"output": output}
+	if len(pullRequests) > 0 {
+		body["pull_requests"] = pullRequests
+	}
 	if branchName != "" {
 		body["branch_name"] = branchName
 	}
@@ -401,8 +404,11 @@ func (c *Client) ReportTaskUsage(ctx context.Context, taskID string, usage []Tas
 	}, nil)
 }
 
-func (c *Client) FailTask(ctx context.Context, taskID, errMsg, sessionID, workDir, failureReason string, sessionRolloutMissing bool, retiredSessionID string) error {
+func (c *Client) FailTask(ctx context.Context, taskID, errMsg, sessionID, workDir, failureReason string, sessionRolloutMissing bool, retiredSessionID string, pullRequests []PRDescriptor) error {
 	body := map[string]any{"error": errMsg}
+	if len(pullRequests) > 0 {
+		body["pull_requests"] = pullRequests
+	}
 	if sessionID != "" {
 		body["session_id"] = sessionID
 	}

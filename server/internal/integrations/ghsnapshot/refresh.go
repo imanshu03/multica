@@ -147,6 +147,14 @@ func (m *Manager) Enqueue(installationID int64, owner, repo string, number int32
 	if !m.Enabled() {
 		return
 	}
+	// installation_id = 0 marks a PR an agent opened, mirrored without any
+	// GitHub App (see UpsertAgentPullRequest). There is no installation to mint
+	// a token from, so every fetch would fail. This is the single choke point
+	// for all five enqueue triggers — webhook, CI event, page view, TTL sweep
+	// and chase — so guarding here keeps those rows inert everywhere.
+	if installationID <= 0 {
+		return
+	}
 	addr := address{InstallationID: installationID, Owner: owner, Repo: repo, Number: number}
 	m.mu.Lock()
 	if m.active[addr] {

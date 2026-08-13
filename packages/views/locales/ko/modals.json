@@ -132,6 +132,8 @@
     "local_daemon_offline": "데몬이 오프라인입니다. 로컬 디렉터리를 연결하려면 데몬을 시작하세요.",
     "local_pick": "디렉터리 선택...",
     "local_picking": "선택 창 여는 중...",
+    "local_none_onboarded": "아직 로컬 저장소가 없습니다. 설정 → 저장소에서 추가하면 기기의 폴더를 사용할 수 있습니다.",
+    "local_from_workspace": "이 워크스페이스의 폴더에서",
     "local_change": "디렉터리 변경...",
     "local_clear": "지우기",
     "local_pick_failed": "디렉터리 선택 창을 열 수 없습니다.",

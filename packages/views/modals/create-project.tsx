@@ -32,6 +32,8 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
+import { workspaceLocalDirectoriesOptions } from "@multica/core/workspace/local-directory-queries";
+import { workspaceLocalRepositoriesOptions } from "@multica/core/workspace/local-repository-queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { ProjectStatus, ProjectPriority } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
@@ -137,19 +139,91 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
     repo.url.toLowerCase().includes(repoQuery),
   );
 
-  // A project's source is binary: either a set of GitHub repos OR a local
-  // working directory — never both. Mode is the source of truth for what
-  // gets persisted on submit; switching mode does NOT clear the other
-  // side's stash, so toggling back and forth restores the user's prior
-  // selection. Only the mode-matching side is sent to the API. Local mode
-  // is hidden entirely on web (no daemon to bind the path to).
+  // A project can draw on both sources at once: any number of git repos AND a
+  // local working directory. `sourceMode` is now purely which pane of the
+  // popover is showing — it no longer decides what gets persisted, so a repo
+  // picked before switching to the local pane is still attached on submit.
+  // The local pane is available everywhere, including web. It used to be
+  // desktop-only because the only way to name a folder was the native picker,
+  // which also supplied the daemon_id. Onboarded local repositories and the
+  // workspace folder both carry their own daemon_id, so a browser can attach
+  // one without a local daemon; only ad-hoc Browse stays desktop-only.
   const desktop = isDesktopShell();
   const daemonStatus = useLocalDaemonStatus();
   const [sourceMode, setSourceMode] = useState<"repos" | "local">("repos");
   const [selectedLocalPath, setSelectedLocalPath] = useState<string | null>(null);
   const [selectedLocalLabel, setSelectedLocalLabel] = useState<string | null>(null);
+  // The machine the selected path lives on. Tracked separately from
+  // daemonStatus because a local repository may belong to another machine, and
+  // on web there is no local daemon at all.
+  const [selectedLocalDaemonId, setSelectedLocalDaemonId] = useState<string | null>(null);
   const [localPickError, setLocalPickError] = useState<string | null>(null);
   const [localPicking, setLocalPicking] = useState(false);
+  // True once the workspace folder has been offered as the starting value, so
+  // clearing the field stays cleared instead of being re-seeded on re-render.
+  const [localPrefillApplied, setLocalPrefillApplied] = useState(false);
+  const [localPrefilled, setLocalPrefilled] = useState(false);
+
+  // The folder this workspace is configured to run in, plus the repositories
+  // already onboarded on disk. New projects start from the workspace folder so
+  // the common case — "this project lives where the workspace lives" — needs no
+  // picking, while staying editable per project. Clearing it is meaningful: a
+  // project with no local_directory inherits the workspace folder at task time.
+  const { data: localMachines = [] } = useQuery({
+    ...workspaceLocalDirectoriesOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+  const { data: localRepositories = [] } = useQuery({
+    ...workspaceLocalRepositoriesOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+  // Prefer the folder on the machine we are actually running on. The fallback
+  // applies ONLY when there is no local daemon at all (web): there, "this
+  // machine" is meaningless, so a single registered folder is the unambiguous
+  // default. On desktop we never fall back — the user is sitting at a specific
+  // computer, and quietly binding the project to a different one of their
+  // machines would be worse than leaving the field empty. The list is already
+  // scoped server-side to machines the caller owns, so this can never reach a
+  // teammate's computer.
+  const machinesWithFolder = localMachines.filter((m) => m.directory);
+  const prefillMachine =
+    localMachines.find(
+      (m) => m.daemon_id === daemonStatus.daemonId && m.directory,
+    ) ??
+    (daemonStatus.daemonId === null && machinesWithFolder.length === 1
+      ? machinesWithFolder[0]
+      : undefined);
+  if (!localPrefillApplied && prefillMachine?.directory && selectedLocalPath === null) {
+    // Render-phase seed: no effect needed, and it must land before the first
+    // paint so the field never flashes empty.
+    setLocalPrefillApplied(true);
+    setLocalPrefilled(true);
+    setSelectedLocalPath(prefillMachine.directory.local_path);
+    setSelectedLocalLabel(null);
+    setSelectedLocalDaemonId(prefillMachine.daemon_id);
+  }
+
+  // At most ONE local directory may be attached per project per machine — the
+  // server rejects a second one outright — so selecting a repository replaces
+  // the current choice rather than adding to it.
+  const selectLocalRepository = (repo: {
+    daemon_id: string;
+    local_path: string;
+    name: string;
+  }) => {
+    setLocalPickError(null);
+    setLocalPrefilled(false);
+    setLocalPrefillApplied(true);
+    if (selectedLocalPath === repo.local_path && selectedLocalDaemonId === repo.daemon_id) {
+      setSelectedLocalPath(null);
+      setSelectedLocalLabel(null);
+      setSelectedLocalDaemonId(null);
+      return;
+    }
+    setSelectedLocalPath(repo.local_path);
+    setSelectedLocalLabel(repo.name || null);
+    setSelectedLocalDaemonId(repo.daemon_id);
+  };
 
   const handleSourceModeChange = (mode: "repos" | "local") => {
     setSourceMode(mode);
@@ -179,6 +253,9 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
       }
       setSelectedLocalPath(picked.path);
       setSelectedLocalLabel(picked.basename ?? null);
+      // The native picker can only reach this machine's filesystem.
+      setSelectedLocalDaemonId(daemonStatus.daemonId);
+      setLocalPrefilled(false);
     } finally {
       setLocalPicking(false);
     }
@@ -187,7 +264,13 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   const clearLocalDirectory = () => {
     setSelectedLocalPath(null);
     setSelectedLocalLabel(null);
+    setSelectedLocalDaemonId(null);
     setLocalPickError(null);
+    setLocalPrefilled(false);
+    // Keep localPrefillApplied set: clearing is a deliberate "don't pin this
+    // project to a folder", and re-seeding it on the next render would fight
+    // the user.
+    setLocalPrefillApplied(true);
   };
 
   // Sync field changes to draft store
@@ -218,33 +301,27 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
 
   const handleSubmit = async () => {
     if (!title.trim() || submitting) return;
-    // `sourceMode` decides which side's stash gets persisted — the other
-    // side is silently dropped, so repos picked then abandoned for local
-    // mode don't leak into the project.
-    let resources:
-      | Array<{ resource_type: "github_repo" | "local_directory"; resource_ref: Record<string, unknown> }>
-      | undefined;
-    if (sourceMode === "repos" && selectedRepos.length > 0) {
-      resources = selectedRepos.map((url) => ({
-        resource_type: "github_repo" as const,
-        resource_ref: { url },
-      }));
-    } else if (
-      sourceMode === "local" &&
-      selectedLocalPath &&
-      daemonStatus.daemonId
-    ) {
-      resources = [
-        {
-          resource_type: "local_directory" as const,
-          resource_ref: {
-            local_path: selectedLocalPath,
-            daemon_id: daemonStatus.daemonId,
-            ...(selectedLocalLabel ? { label: selectedLocalLabel } : {}),
-          },
+    // Both sources are persisted: a project may reference git repos to check
+    // out AND a local directory to run in. Whichever pane the user left open
+    // is irrelevant.
+    const picked: Array<{
+      resource_type: "github_repo" | "local_directory";
+      resource_ref: Record<string, unknown>;
+    }> = selectedRepos.map((url) => ({
+      resource_type: "github_repo" as const,
+      resource_ref: { url },
+    }));
+    if (selectedLocalPath && selectedLocalDaemonId) {
+      picked.push({
+        resource_type: "local_directory" as const,
+        resource_ref: {
+          local_path: selectedLocalPath,
+          daemon_id: selectedLocalDaemonId,
+          ...(selectedLocalLabel ? { label: selectedLocalLabel } : {}),
         },
-      ];
+      });
     }
+    const resources = picked.length > 0 ? picked : undefined;
     setSubmitting(true);
     try {
       const project = await createProject.mutateAsync({
@@ -563,16 +640,10 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
             <PopoverTrigger
               render={
                 <PillButton>
-                  {sourceMode === "local" ? (
-                    <>
-                      <FolderOpen className="size-3" />
-                      <span className="max-w-[12rem] truncate">
-                        {selectedLocalPath
-                          ? selectedLocalLabel ?? selectedLocalPath
-                          : t(($) => $.create_project.source_pill_local)}
-                      </span>
-                    </>
-                  ) : (
+                  {/* Both sources can be attached, so the pill summarises
+                      whichever are set. With neither, it falls back to the
+                      repos label so the control still reads as an action. */}
+                  {selectedRepos.length > 0 || !selectedLocalPath ? (
                     <>
                       <GithubIcon className="size-3" />
                       <span>
@@ -581,17 +652,24 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                           : t(($) => $.create_project.repos_pill_count, { count: selectedRepos.length })}
                       </span>
                     </>
-                  )}
+                  ) : null}
+                  {selectedLocalPath ? (
+                    <>
+                      <FolderOpen className="size-3" />
+                      <span className="max-w-[10rem] truncate">
+                        {selectedLocalLabel ?? selectedLocalPath}
+                      </span>
+                    </>
+                  ) : null}
                 </PillButton>
               }
             />
             <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2">
-              {/* Source mode is binary — repo OR local directory, never both.
-                  Local option is desktop-only because a local_directory
-                  resource has to be pinned to a daemon_id, which doesn't
-                  exist on the web. */}
-              {desktop && (
-                <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/60 p-0.5">
+              {/* These tabs switch which pane is visible; both panes'
+                  selections are kept and attached on submit. Both panes render
+                  everywhere — see the note on the local pane above for why the
+                  daemon_id no longer has to come from a local daemon. */}
+              <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/60 p-0.5">
                   <button
                     type="button"
                     onClick={() => handleSourceModeChange("repos")}
@@ -617,7 +695,6 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                     {t(($) => $.create_project.source_tab_local)}
                   </button>
                 </div>
-              )}
 
               {sourceMode === "repos" ? (
                 <>
@@ -726,21 +803,57 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                   <div className="text-caption font-medium text-muted-foreground">
                     {t(($) => $.create_project.local_heading)}
                   </div>
-                  {/* Daemon must be online — daemon_id is required to bind
-                      the resource. If it's offline, surface why and disable
-                      the picker; once it boots we re-render automatically
-                      via useLocalDaemonStatus. */}
-                  {daemonStatus.daemonId && daemonStatus.running ? (
-                    <p className="text-micro text-muted-foreground">
-                      {t(($) => $.create_project.local_on_device, {
-                        device: daemonStatus.deviceName ?? t(($) => $.create_project.local_this_machine),
+                  {/* Onboarded local repositories carry their own daemon_id, so
+                      they are selectable anywhere — this is what makes the pane
+                      usable on web. Exactly one may be chosen: the server
+                      refuses a second local_directory on the same machine. */}
+                  {localRepositories.length > 0 && (
+                    <div className="max-h-48 space-y-1 overflow-y-auto">
+                      {localRepositories.map((repo) => {
+                        const checked =
+                          selectedLocalPath === repo.local_path &&
+                          selectedLocalDaemonId === repo.daemon_id;
+                        return (
+                          <button
+                            type="button"
+                            key={repo.id}
+                            onClick={() => selectLocalRepository(repo)}
+                            // Explicit label: the two stacked spans otherwise
+                            // concatenate into "multicaImanshus-M4.local".
+                            aria-label={`${repo.name} ${repo.machine_name || repo.daemon_id}`}
+                            className={cn(
+                              "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-caption transition-colors hover:bg-accent",
+                              checked && "bg-accent font-medium",
+                            )}
+                          >
+                            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="min-w-0 flex-1 text-left">
+                              <span className="block truncate">{repo.name}</span>
+                              <span className="block truncate font-mono text-micro text-muted-foreground">
+                                {repo.machine_name || repo.daemon_id}
+                              </span>
+                            </span>
+                          </button>
+                        );
                       })}
-                    </p>
-                  ) : (
-                    <p className="text-micro text-amber-600 dark:text-amber-400">
-                      {t(($) => $.create_project.local_daemon_offline)}
-                    </p>
+                    </div>
                   )}
+
+                  {/* Ad-hoc picking still needs a live local daemon: the native
+                      dialog can only read this machine, and its daemon_id is
+                      what binds the resource. */}
+                  {desktop &&
+                    (daemonStatus.daemonId && daemonStatus.running ? (
+                      <p className="text-micro text-muted-foreground">
+                        {t(($) => $.create_project.local_on_device, {
+                          device: daemonStatus.deviceName ?? t(($) => $.create_project.local_this_machine),
+                        })}
+                      </p>
+                    ) : (
+                      <p className="text-micro text-amber-600 dark:text-amber-400">
+                        {t(($) => $.create_project.local_daemon_offline)}
+                      </p>
+                    ))}
 
                   {selectedLocalPath ? (
                     <div className="rounded-md border px-2 py-2 space-y-1">
@@ -753,6 +866,11 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                           <div className="font-mono text-micro text-muted-foreground break-all">
                             {selectedLocalPath}
                           </div>
+                          {localPrefilled && (
+                            <div className="text-micro text-muted-foreground">
+                              {t(($) => $.create_project.local_from_workspace)}
+                            </div>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -763,18 +881,20 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                           <XIcon className="size-3" />
                         </button>
                       </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 w-full text-caption"
-                        onClick={handlePickLocalDirectory}
-                        disabled={localPicking || !daemonStatus.running}
-                      >
-                        {t(($) => $.create_project.local_change)}
-                      </Button>
+                      {desktop && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 w-full text-caption"
+                          onClick={handlePickLocalDirectory}
+                          disabled={localPicking || !daemonStatus.running}
+                        >
+                          {t(($) => $.create_project.local_change)}
+                        </Button>
+                      )}
                     </div>
-                  ) : (
+                  ) : desktop ? (
                     <Button
                       type="button"
                       size="sm"
@@ -788,7 +908,13 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                         ? t(($) => $.create_project.local_picking)
                         : t(($) => $.create_project.local_pick)}
                     </Button>
-                  )}
+                  ) : localRepositories.length === 0 ? (
+                    // Web with nothing onboarded: the only way forward is
+                    // Settings, so say that instead of showing a dead pane.
+                    <p className="text-micro text-muted-foreground leading-snug">
+                      {t(($) => $.create_project.local_none_onboarded)}
+                    </p>
+                  ) : null}
 
                   {localPickError && (
                     <p className="text-micro text-destructive">{localPickError}</p>

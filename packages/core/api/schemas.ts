@@ -12,6 +12,10 @@ import type {
   BillingTopupsPage,
   BillingTransactionsPage,
   CancelTaskResponse,
+  ListWorkspaceLocalDirectoriesResponse,
+  WorkspaceLocalDirectory,
+  ListWorkspaceLocalRepositoriesResponse,
+  WorkspaceLocalRepository,
   ChatMessage,
   ChatDraftRestoresResponse,
   ChatPendingTask,
@@ -2194,3 +2198,78 @@ export const EMPTY_REDEEM_WECOM_BINDING_TOKEN_RESPONSE: RedeemWecomBindingTokenR
   installation_id: "",
   wecom_user_id: "",
 };
+
+export const WorkspaceLocalDirectorySchema = z.object({
+  daemon_id: z.string(),
+  local_path: z.string(),
+  label: z.string().nullish().default(null),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+  created_by: z.string().nullish().default(null),
+}).loose();
+
+export const EMPTY_WORKSPACE_LOCAL_DIRECTORY: WorkspaceLocalDirectory = {
+  daemon_id: "",
+  local_path: "",
+  label: null,
+  created_at: "",
+  updated_at: "",
+  created_by: null,
+};
+
+export const WorkspaceLocalDirectoryMachineSchema = z.object({
+  daemon_id: z.string(),
+  name: z.string().default(""),
+  device_info: z.string().default(""),
+  status: z.string().default("offline"),
+  last_seen_at: z.string().nullish().default(null),
+  directory: WorkspaceLocalDirectorySchema.nullish().default(null),
+}).loose();
+
+export const ListWorkspaceLocalDirectoriesResponseSchema = z.object({
+  machines: z.array(WorkspaceLocalDirectoryMachineSchema).default([]),
+  total: z.number().default(0),
+}).loose();
+
+export const EMPTY_LIST_WORKSPACE_LOCAL_DIRECTORIES_RESPONSE: ListWorkspaceLocalDirectoriesResponse =
+  {
+    machines: [],
+    total: 0,
+  };
+
+export const WorkspaceLocalRepositorySchema = z.object({
+  id: z.string(),
+  daemon_id: z.string(),
+  local_path: z.string(),
+  name: z.string().default(""),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+  created_by: z.string().nullish().default(null),
+  machine_name: z.string().default(""),
+  // Absent on a server predating the field reads as false, which hides
+  // rename/remove rather than offering an action the server would refuse.
+  can_manage: z.boolean().default(false),
+}).loose();
+
+export const EMPTY_WORKSPACE_LOCAL_REPOSITORY: WorkspaceLocalRepository = {
+  id: "",
+  daemon_id: "",
+  local_path: "",
+  name: "",
+  created_at: "",
+  updated_at: "",
+  created_by: null,
+  machine_name: "",
+  can_manage: false,
+};
+
+export const ListWorkspaceLocalRepositoriesResponseSchema = z.object({
+  repositories: z.array(WorkspaceLocalRepositorySchema).default([]),
+  total: z.number().default(0),
+}).loose();
+
+export const EMPTY_LIST_WORKSPACE_LOCAL_REPOSITORIES_RESPONSE: ListWorkspaceLocalRepositoriesResponse =
+  {
+    repositories: [],
+    total: 0,
+  };

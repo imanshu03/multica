@@ -18,6 +18,20 @@ Every contract below is traced to source in
 
 ## PR linking and close intent are two distinct contracts
 
+A PR reaches an issue by one of two independent routes:
+
+1. **The daemon**, for a PR you open during a run. When your task ends, the
+   daemon looks for pull requests on the branches that run advanced and reports
+   them; the server links each one to the issue the task belongs to. The
+   task→issue mapping is authoritative, so this route needs **no** issue key in
+   the title, body, or branch, and it works in deployments with no GitHub App.
+   It needs `gh` installed and authenticated on the runtime's machine.
+2. **The GitHub webhook**, when the workspace has a GitHub App installed. This
+   is the route the two scans below describe.
+
+Both write the same link row, and both are idempotent, so a PR opened during a
+run in an App-enabled workspace is linked once, not twice.
+
 The GitHub webhook runs two separate scans over an incoming PR. They are not the
 same gate and they read different fields.
 
@@ -73,8 +87,10 @@ an unconditional command: if no code changed, say no PR is needed; if PR creatio
 is blocked by auth, failing tests, or missing remote state, report that blocker
 instead of pretending the run is complete.
 
-Use a routable issue key in the PR title, body, or branch so the webhook can link
-the PR back to the issue. If the PR should close the issue on merge, put the key
+Use a routable issue key in the PR title, body, or branch. The daemon links a PR
+you open during a run regardless of what it is called, but the key is what
+carries **close intent**, and it is the only route the webhook has in
+App-enabled workspaces. If the PR should close the issue on merge, put the key
 immediately after a closing keyword in the title or body, for example:
 
 ```text
@@ -122,10 +138,15 @@ Returns `{"pull_requests": [...]}`. Each element exposes:
 So "is it merged?" is `state == "merged"` (or `merged_at != null`); "is it still
 a draft?" is `state == "draft"`; coarse CI status is `checks_conclusion`.
 
-If the command returns no linked PRs after a PR was opened, the link scanner did
-not observe a routable issue key in the PR title/body/branch — or the only match
-was a bare body mention, which links as `reference_only` and is hidden from this
-list (see the reference-only rule above).
+If the command returns no linked PRs after a PR was opened, work through the two
+routes in order. Daemon linking is skipped when the run advanced no branch (it
+compares each repo's branch and HEAD against a baseline taken before the run),
+when `gh` is missing or unauthenticated on that machine, or when the PR was
+opened outside the task's working directory. Webhook linking additionally
+requires a GitHub App and a routable issue key — and a key that appears only as
+a bare body mention links as `reference_only`, which is hidden from this list
+(see the reference-only rule above). Do not keep re-running the command waiting
+for a link to appear.
 
 ## Metadata: durable custom state
 

@@ -119,6 +119,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"webhook_delivery":                  workspaceDelete,
 	"workspace":                         workspaceDelete,
 	"workspace_invitation":              workspaceDelete,
+	"workspace_local_directory":         workspaceDelete,
+	"workspace_local_repository":        workspaceDelete,
 }
 
 func TestWorkspaceDeletionManifestCoversPublicSchema(t *testing.T) {

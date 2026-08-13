@@ -134,6 +134,8 @@
     "local_daemon_offline": "Daemon offline — start it to bind a local directory.",
     "local_pick": "Choose directory…",
     "local_picking": "Opening picker…",
+    "local_none_onboarded": "No local repositories yet. Add one in Settings → Repositories to use a folder on your machine.",
+    "local_from_workspace": "From this workspace's folder",
     "local_change": "Change directory…",
     "local_clear": "Clear",
     "local_pick_failed": "Could not open the directory picker.",

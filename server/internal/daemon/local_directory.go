@@ -44,11 +44,72 @@ type localDirectoryAssignment struct {
 // should execute inside. Squad-leader tasks are coordinators: they may create
 // child issues or comments, but should not bind to the user's repo worktree or
 // hold the path mutex while downstream workers are ready to write.
+//
+// Two scopes can supply the directory, most specific first:
+//
+//  1. a `local_directory` project_resource pinned to this daemon — the project
+//     the task belongs to has its own folder, which supersedes the workspace
+//     default;
+//  2. the workspace-wide folder configured for this machine.
+//
+// Both scopes key on daemon_id, which is what lets the project level override
+// the workspace level on exactly the machine it names.
+//
+// Returning nil (no error) means neither applies and the task runs in the
+// daemon-managed per-task workdir under WorkspacesRoot. Every caller resolves
+// through this one function, so path validation, the per-path mutex, the
+// LocalWorkDir hand-off to execenv, the prior-workdir reuse veto, and the GC
+// meta stamp all treat a workspace folder exactly like a project one.
 func localDirectoryAssignmentForTask(task Task, daemonID string) (*localDirectoryAssignment, error) {
 	if task.IsLeaderTask {
 		return nil, nil
 	}
-	return findLocalDirectoryAssignment(task.ProjectResources, daemonID)
+	assignment, err := findLocalDirectoryAssignment(task.ProjectResources, daemonID)
+	if err != nil || assignment != nil {
+		return assignment, err
+	}
+	return workspaceLocalDirectoryAssignment(task.WorkspaceLocalDirectory, daemonID)
+}
+
+// workspaceLocalDirectoryAssignment resolves the workspace-scoped folder the
+// server stamped onto this task. The server already selected the row for the
+// claiming runtime's daemon_id; the daemon_id equality check here is defence
+// in depth against id drift (a runtime whose hostname-derived legacy id was
+// merged, a hand-edited row), because the consequence of getting it wrong is
+// an agent writing into a directory that belongs to a different machine.
+//
+// A mismatch fails safe to nil rather than to an error: the task still runs,
+// just in the managed workdir. A structurally broken path is a real error —
+// the user set a folder and expects it honoured, so surfacing it on the task
+// beats silently running somewhere else.
+func workspaceLocalDirectoryAssignment(ref *WorkspaceLocalDirectoryData, daemonID string) (*localDirectoryAssignment, error) {
+	if ref == nil {
+		return nil, nil
+	}
+	refDaemonID := strings.TrimSpace(ref.DaemonID)
+	if refDaemonID == "" {
+		return nil, errors.New("local_directory: workspace folder is missing daemon_id")
+	}
+	if daemonID == "" || refDaemonID != daemonID {
+		return nil, nil
+	}
+	absPath, err := normalizeLocalPath(ref.LocalPath)
+	if err != nil {
+		return nil, err
+	}
+	realPath, err := resolveRealPath(absPath)
+	if err != nil {
+		return nil, err
+	}
+	return &localDirectoryAssignment{
+		Ref: localDirectoryRef{
+			LocalPath: strings.TrimSpace(ref.LocalPath),
+			DaemonID:  refDaemonID,
+			Label:     strings.TrimSpace(ref.Label),
+		},
+		AbsPath:  absPath,
+		RealPath: realPath,
+	}, nil
 }
 
 // findLocalDirectoryAssignment scans the task's project resources for one of

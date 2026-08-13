@@ -204,6 +204,10 @@ WITH candidates AS (
     SELECT installation_id, repo_owner, repo_name, pr_number
     FROM github_pull_request AS pr
     WHERE state IN ('open', 'draft')
+      -- installation_id = 0 marks an agent-linked PR recorded without a GitHub
+      -- App (see UpsertAgentPullRequest). There is no installation to build an
+      -- API client from, so refreshing it would fail every sweep tick forever.
+      AND installation_id <> 0
       AND (snapshot_fetched_at IS NULL OR snapshot_fetched_at < $6)
       AND (
           snapshot_fetched_at IS NULL

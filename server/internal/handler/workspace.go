@@ -1279,6 +1279,23 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.DeleteWorkspaceAgents(ctx, requester.WorkspaceID) },
 		},
 		{
+			// Daemon-scoped folder registrations. The table carries no
+			// foreign key, so nothing sweeps these rows implicitly — they
+			// must go before the workspace row itself.
+			name: "delete workspace local directories",
+			run: func() error {
+				return qtx.DeleteWorkspaceLocalDirectoriesByWorkspace(ctx, requester.WorkspaceID)
+			},
+		},
+		{
+			// Same reasoning: no foreign key, so the catalogue rows must be
+			// swept explicitly before the workspace row goes.
+			name: "delete workspace local repositories",
+			run: func() error {
+				return qtx.DeleteWorkspaceLocalRepositoriesByWorkspace(ctx, requester.WorkspaceID)
+			},
+		},
+		{
 			name: "delete runtimes and projects",
 			run:  func() error { return qtx.DeleteWorkspaceRuntimesAndProjects(ctx, requester.WorkspaceID) },
 		},

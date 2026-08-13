@@ -185,10 +185,13 @@ const (
 // reportTerminalTask gives the durable outbox one insertion point without
 // revisiting every task exit when it is added.
 type terminalTaskReport struct {
-	kind          terminalTaskReportKind
-	taskID        string
-	output        string
-	branchName    string
+	kind       terminalTaskReportKind
+	taskID     string
+	output     string
+	branchName string
+	// pullRequests are the PRs this run opened, detected from the workdir. The
+	// server links them to the task's issue.
+	pullRequests  []PRDescriptor
 	errorMessage  string
 	sessionID     string
 	workDir       string
@@ -366,6 +369,11 @@ type Daemon struct {
 	// daemon tracks a handful of workspaces, and a mutex for a workspace that
 	// went away is a few bytes, not a leak worth a lifecycle.
 	registerSerial sync.Map
+	// prBaselines holds the per-task git baseline ([]repoBaseline) sampled just
+	// before the agent starts, keyed by task id. handleTask consumes and
+	// deletes it after the run to decide which branches this run advanced.
+	// Kept off TaskResult so the eight result construction sites stay untouched.
+	prBaselines sync.Map
 
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
@@ -4780,6 +4788,20 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 
 	result, err := d.runner.run(runCtx, task, provider, slot, taskLog)
 
+	// Attach any pull request this run opened. Placed here so it covers every
+	// terminal path below — completed, failed, and cancelled runs alike, since
+	// a run can open a PR and then trip the idle watchdog. Uses ctx, not
+	// runCtx: runCtx is already cancelled on the cancellation path, and
+	// detection is a few read-only git/gh calls that must still work there.
+	if baseline, ok := d.prBaselines.LoadAndDelete(task.ID); ok {
+		if repos, castOK := baseline.([]repoBaseline); castOK {
+			if prs := detectPullRequests(ctx, repos, taskLog); len(prs) > 0 {
+				taskLog.Info("pr detect: found pull requests opened by this run", "count", len(prs))
+				result.PullRequests = prs
+			}
+		}
+	}
+
 	// Report usage before any early return — the agent accumulates tokens
 	// whether the task completes, errors, or is cancelled mid-run by the poll
 	// goroutine. Both claude.go and codex.go populate result.Usage even when
@@ -4898,7 +4920,14 @@ func taskRunFailureReason(err error) string {
 //  4. The blocking wait is cancelled (daemon shutdown, server-side cancel)
 //     — fail the task with the ctx error.
 func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger) (release func(), abort bool) {
-	if len(task.ProjectResources) == 0 || d.cfg.DaemonID == "" {
+	// Fast path: nothing can produce an assignment. The daemon id gate comes
+	// first because both scopes are keyed by it. A task with no project
+	// resources can still carry a workspace-wide folder, so the resource check
+	// must not short-circuit on its own.
+	if d.cfg.DaemonID == "" {
+		return nil, false
+	}
+	if len(task.ProjectResources) == 0 && task.WorkspaceLocalDirectory == nil {
 		return nil, false
 	}
 	assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
@@ -5051,6 +5080,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			taskID:                taskID,
 			output:                result.Comment,
 			branchName:            result.BranchName,
+			pullRequests:          result.PullRequests,
 			sessionID:             result.SessionID,
 			workDir:               result.WorkDir,
 			sessionRolloutMissing: result.SessionRolloutMissing,
@@ -5120,6 +5150,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			kind:                  terminalTaskReportFail,
 			taskID:                taskID,
 			errorMessage:          result.Comment,
+			pullRequests:          result.PullRequests,
 			sessionID:             result.SessionID,
 			workDir:               result.WorkDir,
 			failureReason:         failureReason,
@@ -5142,9 +5173,9 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.CompleteTask(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID)
+		return d.client.CompleteTask(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.pullRequests)
 	case terminalTaskReportFail:
-		return d.client.FailTask(ctx, report.taskID, report.errorMessage, report.sessionID, report.workDir, report.failureReason, report.sessionRolloutMissing, report.retiredSessionID)
+		return d.client.FailTask(ctx, report.taskID, report.errorMessage, report.sessionID, report.workDir, report.failureReason, report.sessionRolloutMissing, report.retiredSessionID, report.pullRequests)
 	default:
 		return fmt.Errorf("unsupported terminal task report kind %d", report.kind)
 	}
@@ -6055,6 +6086,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 
 	// Inject runtime-specific config (meta skill) so the agent discovers .agent_context/.
+	// Baseline the repos before the agent touches them, so PR detection after
+	// the run can tell "this run pushed a branch" from "the checkout was
+	// already on a branch with an old PR".
+	d.prBaselines.Store(task.ID, snapshotRepoBaselines(ctx, env.WorkDir))
+
 	runtimeBrief, err := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
 	if err != nil {
 		d.logger.Warn("execenv: inject runtime config failed (non-fatal)", "error", err)

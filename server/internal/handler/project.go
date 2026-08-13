@@ -330,6 +330,12 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "resources["+strconv.Itoa(i)+"]: duplicate local_directory for daemon (already at index "+strconv.Itoa(prev)+"); each daemon may attach at most one local_directory per project")
 				return
 			}
+			// Same machine-authorization gate the standalone resource endpoints
+			// apply: a well-formed ref is not permission to bind a path on a
+			// daemon the caller has no claim to.
+			if !h.requireAttachableLocalDirectory(w, r, wsUUID, userID, strings.TrimSpace(ld.DaemonID), strings.TrimSpace(ld.LocalPath)) {
+				return
+			}
 			localDirSeen[ld.DaemonID] = i
 		}
 	}

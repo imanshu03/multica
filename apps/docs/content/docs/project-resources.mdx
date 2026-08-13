@@ -34,7 +34,9 @@ A resource's `ref` sets the branch, tag, or commit that later checkouts use by d
 
 ## Add a local directory
 
-The UI for adding a local directory is Desktop-only, because browsers cannot pick folders on your computer.
+Onboard the folder once in **Settings → Repositories → Local repositories** — pick the machine and give an absolute path. That works in the browser too. Then attach it to a project from the **Local directory** tab of the project's source picker.
+
+Only picking a folder with a native file dialog (**Browse…**) is Desktop-only, because browsers cannot open a folder picker on your computer. A path onboarded this way is attachable by any workspace member; an ad-hoc path is only attachable on your own machine.
 
 <Callout type="warning">
 **This is an escape hatch, not a more convenient default.** `local_directory` exists for people who have no other option — the canonical case is a game project whose checkout is tens of gigabytes, where re-cloning per task is simply not viable.

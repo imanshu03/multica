@@ -24,6 +24,8 @@
     "./auth": "./auth/index.ts",
     "./workspace": "./workspace/index.ts",
     "./workspace/queries": "./workspace/queries.ts",
+    "./workspace/local-directory-queries": "./workspace/local-directory-queries.ts",
+    "./workspace/local-repository-queries": "./workspace/local-repository-queries.ts",
     "./workspace/mutations": "./workspace/mutations.ts",
     "./workspace/hooks": "./workspace/hooks.ts",
     "./workspace/workspace-url": "./workspace/workspace-url.ts",

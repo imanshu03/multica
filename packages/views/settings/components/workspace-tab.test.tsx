@@ -25,7 +25,17 @@ const membersRef = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: membersRef.current, isFetched: true }),
+  queryOptions: (options: unknown) => options,
+  // The tab renders more than one query now: the member list it asserts on,
+  // plus the working-folder section's machine list. Discriminate by key so the
+  // section gets an empty machine list (and renders nothing) instead of being
+  // handed the members array.
+  useQuery: (options?: { queryKey?: readonly unknown[] }) => {
+    if (options?.queryKey?.includes("local-directories")) {
+      return { data: [], isLoading: false, isFetched: true };
+    }
+    return { data: membersRef.current, isFetched: true };
+  },
   useQueryClient: () => ({
     setQueryData: vi.fn(),
     getQueryData: vi.fn(() => []),
@@ -46,7 +56,11 @@ vi.mock("@multica/core/platform", () => ({
 vi.mock("@multica/core/workspace/queries", () => ({
   memberListOptions: () => ({ queryKey: ["members"], queryFn: vi.fn() }),
   workspaceListOptions: () => ({ queryKey: ["workspaces"], queryFn: vi.fn() }),
-  workspaceKeys: { list: () => ["workspaces"] },
+  workspaceKeys: {
+    list: () => ["workspaces"],
+    // The working-folder section derives its key from workspaceKeys.all.
+    all: (wsId: string) => ["workspaces", wsId],
+  },
 }));
 
 vi.mock("@multica/core/issues/queries", () => ({

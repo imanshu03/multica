@@ -89,3 +89,69 @@ export interface Invitation {
   inviter_email?: string;
   workspace_name?: string;
 }
+
+/** The folder every agent task in a workspace runs inside on one machine.
+ *  Absolute paths are machine-local, so a folder is always scoped to the
+ *  daemon that registered it. A project `local_directory` resource pinned to
+ *  the same daemon supersedes this for tasks in that project. */
+export interface WorkspaceLocalDirectory {
+  daemon_id: string;
+  local_path: string;
+  label: string | null;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+}
+
+/** One of the caller's machines in this workspace, paired with the folder
+ *  configured for it. `directory` is null when the machine has none and its
+ *  agent tasks still run in the daemon-managed per-task workdir. */
+export interface WorkspaceLocalDirectoryMachine {
+  daemon_id: string;
+  name: string;
+  device_info: string;
+  status: string;
+  last_seen_at: string | null;
+  directory: WorkspaceLocalDirectory | null;
+}
+
+export interface ListWorkspaceLocalDirectoriesResponse {
+  machines: WorkspaceLocalDirectoryMachine[];
+  total: number;
+}
+
+export interface UpsertWorkspaceLocalDirectoryRequest {
+  local_path: string;
+  label?: string | null;
+}
+
+/** A repository that already exists on disk on one of the workspace's machines,
+ *  onboarded alongside the git repositories in `Workspace.repos` so a project
+ *  can attach either kind. Absolute paths are machine-local, so every entry is
+ *  scoped to the daemon that registered it. */
+export interface WorkspaceLocalRepository {
+  id: string;
+  daemon_id: string;
+  local_path: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+  /** Display label of the machine the path lives on; empty when that machine no
+   *  longer has a registered runtime. */
+  machine_name: string;
+  /** True when the caller owns the machine and may rename or remove the entry.
+   *  Reads are workspace-wide; writes are restricted to the machine's owner. */
+  can_manage: boolean;
+}
+
+export interface ListWorkspaceLocalRepositoriesResponse {
+  repositories: WorkspaceLocalRepository[];
+  total: number;
+}
+
+export interface CreateWorkspaceLocalRepositoryRequest {
+  daemon_id: string;
+  local_path: string;
+  name?: string;
+}

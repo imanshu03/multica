@@ -29,7 +29,9 @@ The chain is:
 2. the task points at an agent and runtime;
 3. server wakes the runtime over daemon websocket when possible;
 4. daemon polls/claims the task;
-5. server returns task context, repos, project resources, prior session/workdir hints, and task token;
+5. server returns task context, repos, project resources, the workspace local
+   directory for this daemon (when set), prior session/workdir hints, and task
+   token;
 6. daemon prepares a workdir and launches the provider CLI;
 7. `multica repo checkout` talks to the local daemon, not directly to GitHub.
 
@@ -80,11 +82,48 @@ Check in this order:
 
 The runtime brief lists repos available to this task. Treat that list as the authority for agent checkout unless the user explicitly asks to bind a new project resource.
 
+Repositories come in two kinds, stored separately:
+
+- **git repositories** live in the `workspace.repos` JSONB column, normalized
+  through a `{url, description}` shape: a URL is required, entries are deduped
+  by URL, and the daemon derives `repos_version` from that URL set. Unknown keys
+  on an entry are dropped on every save, so this column cannot carry a
+  path-based entry.
+- **local repositories** live in the `workspace_local_repository` table, keyed
+  `(workspace_id, daemon_id, local_path)` — folders that already exist on a
+  machine. Reading the catalogue is workspace-wide; adding, renaming or removing
+  an entry requires owning the machine, since the daemon later runs agent CLIs
+  with write access inside the folder. They are never cloned or checked out;
+  a project references one through a `local_directory` resource.
+
 Workspace repos and project resources are not the same thing:
 
 - workspace repo metadata can appear in workspace context;
 - `github_repo` project resources are durable project context and can affect future tasks; optional `resource_ref.ref` pins the default checkout ref for tasks in that project;
 - `local_directory` resources point at a path owned by a daemon and carry local-machine assumptions.
+
+## Where a task's working directory comes from
+
+A task runs in the first of these that applies, most specific first:
+
+1. a `local_directory` project resource whose `daemon_id` matches this daemon;
+2. the workspace local directory registered for this daemon (Settings → General
+   → "Agent working folder"), stored in `workspace_local_directory` keyed by
+   `(workspace_id, daemon_id)`;
+3. otherwise the daemon-managed per-task workdir under its workspaces root —
+   the historical default.
+
+Both configurable levels key on `daemon_id`, which is what lets a project
+folder supersede the workspace folder on exactly the machine it names. Levels 1
+and 2 run the agent in place on the current branch and take the per-path mutex,
+so two tasks on the same directory serialise; a task parked on a busy path
+shows `waiting_local_directory`.
+
+The workspace folder is per machine, not per workspace member: each person
+registers their own absolute path, and the API only ever returns or writes rows
+for daemons the caller owns. A folder that fails daemon-side validation
+(missing, not a directory, unreadable/unwritable, a protected system root)
+fails the task with `local_directory_error` rather than silently falling back.
 
 Do not add a project resource just because `repo checkout` failed. First determine whether the user asked for durable project context or just a task checkout.
 

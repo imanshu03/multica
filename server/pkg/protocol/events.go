@@ -53,6 +53,15 @@ const (
 	// Workspace events
 	EventWorkspaceUpdated = "workspace:updated"
 	EventWorkspaceDeleted = "workspace:deleted"
+	// Workspace local directory: the per-machine folder agent tasks in the
+	// workspace run inside. Scoped to one daemon, so the payload always
+	// carries daemon_id and never another machine's path.
+	EventWorkspaceLocalDirectoryUpdated = "workspace_local_directory:updated"
+	EventWorkspaceLocalDirectoryDeleted = "workspace_local_directory:deleted"
+	// Workspace local repository catalogue changed (added, renamed, removed).
+	// One event for all three because every client reaction is the same: refetch
+	// the list.
+	EventWorkspaceLocalRepositoryChanged = "workspace_local_repository:changed"
 
 	// Member events
 	EventMemberAdded   = "member:added"

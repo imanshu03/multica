@@ -61,6 +61,7 @@ import {
 } from "./settings-layout";
 import { useAutoSave } from "./use-auto-save";
 import { GitHubMark } from "./github-mark";
+import { WorkspaceLocalRepositoriesSection } from "./workspace-local-repositories-section";
 
 const EMPTY_REPOSITORIES: WorkspaceRepo[] = [];
 
@@ -474,6 +475,11 @@ export function RepositoriesTab() {
           )}
         </SettingsCard>
       </SettingsSection>
+
+      {/* Folders already on disk, onboarded next to the git repositories above
+          so a project can attach either kind. Per-machine and owner-managed,
+          so it is not behind the admin gate the git list uses. */}
+      {workspace && <WorkspaceLocalRepositoriesSection wsId={workspace.id} />}
 
       <Dialog
         open={githubPickerOpen}

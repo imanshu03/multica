@@ -34,6 +34,10 @@ import {
   InboxUnreadSummarySchema,
   IssueTriggerPreviewSchema,
   ListIssuesResponseSchema,
+  ListWorkspaceLocalDirectoriesResponseSchema,
+  ListWorkspaceLocalRepositoriesResponseSchema,
+  EMPTY_LIST_WORKSPACE_LOCAL_REPOSITORIES_RESPONSE,
+  EMPTY_LIST_WORKSPACE_LOCAL_DIRECTORIES_RESPONSE,
   ListPropertiesResponseSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   RuntimeModelListRequestSchema,
@@ -1361,5 +1365,148 @@ describe("WeCom installation schemas", () => {
       { endpoint: "POST /api/wecom/binding/redeem" },
     );
     expect(redeem).toEqual(EMPTY_REDEEM_WECOM_BINDING_TOKEN_RESPONSE);
+  });
+});
+
+describe("ListWorkspaceLocalDirectoriesResponseSchema", () => {
+  it("parses a well-formed response", () => {
+    const parsed = ListWorkspaceLocalDirectoriesResponseSchema.safeParse({
+      machines: [
+        {
+          daemon_id: "daemon-a",
+          name: "Alice's MacBook",
+          device_info: "darwin/arm64",
+          status: "online",
+          last_seen_at: "2026-08-13T10:00:00Z",
+          directory: {
+            daemon_id: "daemon-a",
+            local_path: "/Users/alice/code/app",
+            label: null,
+            created_at: "2026-08-13T09:00:00Z",
+            updated_at: "2026-08-13T09:00:00Z",
+            created_by: "user-1",
+          },
+        },
+      ],
+      total: 1,
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.machines[0]?.directory?.local_path).toBe(
+      "/Users/alice/code/app",
+    );
+  });
+
+  // A machine that has no folder is the common case, not an error.
+  it("defaults a missing directory to null", () => {
+    const parsed = ListWorkspaceLocalDirectoriesResponseSchema.safeParse({
+      machines: [{ daemon_id: "daemon-a" }],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.machines[0]?.directory).toBeNull();
+    expect(parsed.success && parsed.data.total).toBe(0);
+  });
+
+  // Forward compatibility: a newer server adding fields must not blank the
+  // section for an installed desktop client.
+  it("keeps parsing when the server adds unknown fields", () => {
+    const parsed = ListWorkspaceLocalDirectoriesResponseSchema.safeParse({
+      machines: [
+        { daemon_id: "daemon-a", provider: "claude", future_flag: true },
+      ],
+      total: 1,
+      pagination: { next: null },
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  // Malformed payloads must fail the parse so parseWithFallback substitutes
+  // the empty response instead of handing the UI a non-array to map over.
+  it("rejects malformed responses so the fallback is used", () => {
+    for (const malformed of [
+      null,
+      undefined,
+      "not an object",
+      { machines: "nope" },
+      { machines: [{ name: "no daemon id" }] },
+      { machines: [{ daemon_id: 42 }] },
+      { machines: [{ daemon_id: "d", directory: { local_path: "/x" } }] },
+    ]) {
+      expect(ListWorkspaceLocalDirectoriesResponseSchema.safeParse(malformed).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("exposes an empty fallback the UI can render", () => {
+    expect(EMPTY_LIST_WORKSPACE_LOCAL_DIRECTORIES_RESPONSE.machines).toEqual([]);
+    expect(EMPTY_LIST_WORKSPACE_LOCAL_DIRECTORIES_RESPONSE.total).toBe(0);
+  });
+});
+
+describe("ListWorkspaceLocalRepositoriesResponseSchema", () => {
+  const row = {
+    id: "repo-1",
+    daemon_id: "daemon-a",
+    local_path: "/Users/me/code/multica",
+    name: "multica",
+    created_at: "2026-08-13T09:00:00Z",
+    updated_at: "2026-08-13T09:00:00Z",
+    created_by: "user-1",
+    machine_name: "Imanshus-M4.local",
+    can_manage: true,
+  };
+
+  it("parses a well-formed response", () => {
+    const parsed = ListWorkspaceLocalRepositoriesResponseSchema.safeParse({
+      repositories: [row],
+      total: 1,
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.repositories[0]?.can_manage).toBe(true);
+  });
+
+  // A server predating can_manage must not hand the UI a rename/remove control
+  // the server would refuse, so the default is the restrictive one.
+  it("defaults can_manage to false when the server omits it", () => {
+    const { can_manage: _omitted, ...withoutFlag } = row;
+    const parsed = ListWorkspaceLocalRepositoriesResponseSchema.safeParse({
+      repositories: [withoutFlag],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.repositories[0]?.can_manage).toBe(false);
+    expect(parsed.success && parsed.data.total).toBe(0);
+  });
+
+  it("keeps parsing when the server adds unknown fields", () => {
+    const parsed = ListWorkspaceLocalRepositoriesResponseSchema.safeParse({
+      repositories: [{ ...row, future_flag: true }],
+      total: 1,
+      pagination: { next: null },
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  // Malformed payloads must fail so parseWithFallback substitutes the empty
+  // response rather than handing the settings list a non-array to map over.
+  it("rejects malformed responses so the fallback is used", () => {
+    for (const malformed of [
+      null,
+      undefined,
+      "not an object",
+      { repositories: "nope" },
+      { repositories: [{ daemon_id: "d", local_path: "/x" }] }, // no id
+      { repositories: [{ id: "r", local_path: "/x" }] }, // no daemon_id
+      { repositories: [{ id: "r", daemon_id: "d" }] }, // no local_path
+      { repositories: [{ id: 1, daemon_id: "d", local_path: "/x" }] },
+    ]) {
+      expect(
+        ListWorkspaceLocalRepositoriesResponseSchema.safeParse(malformed).success,
+      ).toBe(false);
+    }
+  });
+
+  it("exposes an empty fallback the UI can render", () => {
+    expect(EMPTY_LIST_WORKSPACE_LOCAL_REPOSITORIES_RESPONSE.repositories).toEqual([]);
+    expect(EMPTY_LIST_WORKSPACE_LOCAL_REPOSITORIES_RESPONSE.total).toBe(0);
   });
 });

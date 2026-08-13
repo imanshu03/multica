@@ -198,3 +198,43 @@ grep -n 'qualifyingIdents\|reference_only\|ReferenceOnly' internal/handler/githu
 grep -n 'prevIssue.Status == "backlog"\|func (h \*Handler) shouldEnqueueAgentTask' internal/handler/issue.go
 grep -n 'func notifyParentOfChildDone'       internal/handler/issue_child_done.go
 ```
+
+## Daemon PR linking (no GitHub App required)
+
+- `server/internal/daemon/prdetect.go` samples each git work tree under the task
+  workdir before the agent starts (`snapshotRepoBaselines`) and, after it exits,
+  runs `gh pr list --head <branch> --state all --json …` only for repos whose
+  branch or HEAD moved (`detectPullRequests`). The baseline is what stops a run
+  that starts on a leftover branch from re-linking the previous issue's PR. A
+  missing or unauthenticated `gh`, a detached HEAD, or a repo GitHub does not
+  host all yield nothing rather than an error — detection must never decide a
+  task's outcome.
+- `server/internal/daemon/daemon.go` stores the baseline in `Daemon.prBaselines`
+  keyed by task id just before `execenv.InjectRuntimeConfig`, and consumes it
+  immediately after `runner.run` returns, attaching `TaskResult.PullRequests`.
+  It runs on the shared task ctx, not the run ctx, so a cancelled run still
+  links. The descriptors ride BOTH terminal payloads (`CompleteTask` and
+  `FailTask`), because a run can open a PR and then trip the idle watchdog.
+- `server/internal/handler/agent_pr_link.go` records them server-side.
+  `parseGitHubPRURL` is anchored on `/pull/<digits>` so GitHub's create-a-PR
+  link (`/pull/new/<branch>`), which agents routinely hand off alongside the real
+  URL, cannot become a fabricated PR. `linkAgentPullRequests` honours the
+  workspace auto-link flag, resolves close intent from the PR title/body only
+  (never the branch), and writes `linked_by_type='agent'` with
+  `reference_only=false`. It is best-effort by contract: a failure logs and
+  returns, because returning an error would fail the terminal callback and send
+  the daemon into a whole-task retry.
+- `UpsertAgentPullRequest` (`server/pkg/db/queries/github.sql`) writes
+  `installation_id = 0` and never updates it, and refreshes other columns only
+  when the existing row is itself agent-owned. Reusing `UpsertGitHubPullRequest`
+  here would reset a real installation id to 0 and orphan a webhook-mirrored PR
+  from the refresh pipeline permanently.
+- `head_sha` is deliberately left at its `''` default. `GetIssueReviewHeadSha`
+  filters `pr.head_sha <> ''`, and a non-empty value would flip the agent-task
+  dedup key from `(issue, agent)` to `(issue, agent, head_sha)`; with no
+  webhooks that SHA can never advance, so a task pinned to a stale SHA would
+  swallow later review requests.
+- `ghsnapshot.Manager.Enqueue` and `ListStaleUndecidedGitHubPRs` both skip
+  `installation_id <= 0`, keeping agent-linked rows out of the App refresh
+  pipeline. Without those guards an App deployment would attempt a doomed
+  installation-token fetch on every issue-page view and every sweep tick.

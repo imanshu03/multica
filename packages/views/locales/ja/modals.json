@@ -132,6 +132,8 @@
     "local_daemon_offline": "デーモンがオフラインです。ローカルディレクトリをバインドするには起動してください。",
     "local_pick": "ディレクトリを選択…",
     "local_picking": "選択画面を開いています…",
+    "local_none_onboarded": "ローカルリポジトリはまだありません。設定 → リポジトリで追加すると、マシン上のフォルダを使えます。",
+    "local_from_workspace": "このワークスペースのフォルダから",
     "local_change": "ディレクトリを変更…",
     "local_clear": "クリア",
     "local_pick_failed": "ディレクトリ選択画面を開けませんでした。",

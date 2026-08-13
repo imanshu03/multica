@@ -278,6 +278,17 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Authorize the machine before anything else touches it: shape validation
+	// above proves the ref is well-formed, not that this caller may bind a path
+	// on that daemon.
+	if req.ResourceType == "local_directory" {
+		if daemonID, localPath, ok := localDirectoryRefFrom(normalizedRef); ok {
+			if !h.requireAttachableLocalDirectory(w, r, project.WorkspaceID, userID, daemonID, localPath) {
+				return
+			}
+		}
+	}
+
 	if conflict, err := h.findLocalDirectoryConflict(r.Context(), project.ID, req.ResourceType, normalizedRef, pgtype.UUID{}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check existing resources")
 		return
@@ -378,6 +389,16 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		nextRef = normalized
+	}
+
+	// Re-pointing an existing local_directory at a different machine or path is
+	// the same privilege decision as attaching a new one.
+	if existing.ResourceType == "local_directory" {
+		if daemonID, localPath, ok := localDirectoryRefFrom(nextRef); ok {
+			if !h.requireAttachableLocalDirectory(w, r, project.WorkspaceID, userID, daemonID, localPath) {
+				return
+			}
+		}
 	}
 
 	if conflict, err := h.findLocalDirectoryConflict(r.Context(), project.ID, existing.ResourceType, nextRef, existing.ID); err != nil {

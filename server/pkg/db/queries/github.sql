@@ -280,3 +280,60 @@ ON CONFLICT (issue_id, pull_request_id) DO UPDATE SET
 -- name: UnlinkIssueFromPullRequest :exec
 DELETE FROM issue_pull_request
 WHERE issue_id = $1 AND pull_request_id = $2;
+
+-- name: UpsertAgentPullRequest :one
+-- Mirror of a pull request an AGENT opened, recorded without any GitHub App.
+-- The daemon detects the PR with `gh` in the task workdir and reports it on the
+-- task's terminal payload; there is no installation and no webhook.
+--
+-- Deliberately NOT UpsertGitHubPullRequest. That query's DO UPDATE sets
+-- installation_id = EXCLUDED.installation_id, so an agent write landing on a
+-- webhook-mirrored row would reset a real installation id to 0 and orphan the
+-- PR from ListGitHubPRRowsByAddress forever — a silent, unrecoverable
+-- regression for real App deployments. Here:
+--
+--   * installation_id is written as 0 on INSERT and NEVER touched on UPDATE.
+--     0 is already this codebase's "no installation" value (handlePullRequestEvent
+--     drops payloads with Installation.ID == 0) and real ids are positive.
+--     If an App is configured later, the first real webhook promotes the row
+--     via UpsertGitHubPullRequest with no backfill needed.
+--   * every other column only refreshes when the EXISTING row is agent-owned
+--     (installation_id = 0), so webhook-owned rows are completely immune.
+--   * head_sha is never written, leaving the column default ''. This is load
+--     bearing: GetIssueReviewHeadSha filters `pr.head_sha <> ''`, and a
+--     non-empty value flips the agent-task dedup key from (issue, agent) to
+--     (issue, agent, head_sha). With no webhooks that SHA can never advance, so
+--     a task pinned to a stale SHA would swallow later review requests — the
+--     exact bug the head_sha key exists to prevent.
+INSERT INTO github_pull_request (
+    workspace_id, installation_id, repo_owner, repo_name, pr_number,
+    title, state, html_url, branch, author_login,
+    pr_created_at, pr_updated_at,
+    additions, deletions, changed_files
+) VALUES (
+    $1, 0, $2, $3, $4,
+    $5, $6, $7, sqlc.narg('branch'), sqlc.narg('author_login'),
+    $8, $9,
+    $10, $11, $12
+)
+ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
+    title = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.title ELSE github_pull_request.title END,
+    state = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.state ELSE github_pull_request.state END,
+    html_url = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.html_url ELSE github_pull_request.html_url END,
+    branch = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.branch ELSE github_pull_request.branch END,
+    author_login = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.author_login ELSE github_pull_request.author_login END,
+    pr_updated_at = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.pr_updated_at ELSE github_pull_request.pr_updated_at END,
+    additions = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.additions ELSE github_pull_request.additions END,
+    deletions = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.deletions ELSE github_pull_request.deletions END,
+    changed_files = CASE WHEN github_pull_request.installation_id = 0
+        THEN EXCLUDED.changed_files ELSE github_pull_request.changed_files END,
+    updated_at = now()
+RETURNING *;

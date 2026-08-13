@@ -280,6 +280,12 @@ func TestProjectResourceLocalDirectoryLifecycle(t *testing.T) {
 		localPath = "/Users/foo/work/my-game"
 	)
 
+	// Attaching a local_directory now requires the caller to own the machine
+	// (or the path to be a catalogued local repository), so these synthetic
+	// daemons need registered runtimes. The behaviour under test — the
+	// daemon-scoped conflict rule — is unaffected.
+	seedDaemonRuntime(t, daemonID, testUserID, "claude")
+
 	// Happy path: attach local_directory resource with label.
 	w := httptest.NewRecorder()
 	req := newRequest("POST", "/api/projects/"+projectA.ID+"/resources", map[string]any{
@@ -701,6 +707,9 @@ func TestCreateProjectRollsBackOnInvalidResource(t *testing.T) {
 // missing resource_type swap is enforced implicitly because the request body
 // has no resource_type field.
 func TestProjectResourceUpdateLifecycle(t *testing.T) {
+	// Attaching a local_directory requires owning the named machine.
+	seedDaemonRuntime(t, "d1", testUserID, "claude")
+	seedDaemonRuntime(t, "d2", testUserID, "codex")
 	w := httptest.NewRecorder()
 	req := newRequest("POST", "/api/projects?workspace_id="+testWorkspaceID, map[string]any{
 		"title": "Update lifecycle project",
@@ -867,6 +876,13 @@ func TestProjectResourceLocalDirectoryDaemonScopedConflict(t *testing.T) {
 		localPath   = "/Users/foo/work/scoped"
 	)
 
+	// Attaching a local_directory now requires the caller to own the machine
+	// (or the path to be a catalogued local repository), so these synthetic
+	// daemons need registered runtimes. The behaviour under test — the
+	// daemon-scoped conflict rule — is unaffected.
+	seedDaemonRuntime(t, daemonID, testUserID, "claude")
+	seedDaemonRuntime(t, otherDaemon, testUserID, "codex")
+
 	// First attach succeeds.
 	w = httptest.NewRecorder()
 	req = newRequest("POST", "/api/projects/"+project.ID+"/resources", map[string]any{
@@ -982,6 +998,11 @@ func TestProjectResourceLocalDirectoryDaemonScopedConflict(t *testing.T) {
 // with different labels, or different paths on the same daemon — must
 // reject with 400 before any DB work.
 func TestCreateProjectBundledLocalDirectoryDaemonConflict(t *testing.T) {
+	// The bundled create path applies the same machine-authorization gate, so
+	// the daemon this fixture names must be one the caller owns.
+	seedDaemonRuntime(t, "d-bundle", testUserID, "claude")
+	seedDaemonRuntime(t, "d-bundle-2", testUserID, "codex")
+	seedDaemonRuntime(t, "d-bundle-1", testUserID, "cursor")
 	w := httptest.NewRecorder()
 	req := newRequest("POST", "/api/projects?workspace_id="+testWorkspaceID, map[string]any{
 		"title": "Bundled label shadow",

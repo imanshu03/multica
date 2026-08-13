@@ -29,7 +29,21 @@ A project's `description` is also durable context: when an issue (or a quick-cre
 Common resource types:
 
 - `github_repo` — durable GitHub repo context, with `resource_ref.url`, optional checkout `ref`, and optional prompt-only `default_branch_hint`;
-- `local_directory` — daemon-local path context, with `resource_ref.local_path`, `daemon_id`, and optional label.
+- `local_directory` — daemon-local path context, with `resource_ref.local_path`, `daemon_id`, and optional label. It supersedes the workspace-level folder (Settings → General → "Agent working folder") for tasks in this project on the same `daemon_id`; see the `multica-runtimes-and-repos` skill for the full resolution order.
+
+At most ONE `local_directory` may be attached per (project, daemon). Project
+create rejects a duplicate in the same payload, and `findLocalDirectoryConflict`
+rejects it on the resource endpoints — the daemon-side resolver picks by
+`daemon_id`, so two rows would make the agent's working directory ambiguous.
+
+Where the path comes from in the UI: Settings → Repositories lists the
+workspace's **local repositories** — folders already on disk, onboarded next to
+the git repositories. Project creation offers those alongside the git repos, and
+selecting one attaches a `local_directory` resource carrying that entry's
+`local_path` + `daemon_id`. Because the catalogue entry supplies the daemon id,
+this works in the browser; only picking an ad-hoc folder needs the desktop app's
+native dialog. Selecting a repository replaces the current local choice rather
+than adding a second one.
 
 ## CLI
 

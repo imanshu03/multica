@@ -60,6 +60,15 @@ vi.mock("@tanstack/react-query", () => ({
     if (options.queryKey.includes("installations")) {
       return { data: githubRef.current, ...githubQueryStateRef.current };
     }
+    // The local repositories section renders inside this tab and issues its own
+    // two queries; hand each an empty list so it collapses to its empty state
+    // instead of being served the member list.
+    if (
+      options.queryKey.includes("local-repositories") ||
+      options.queryKey.includes("local-directories")
+    ) {
+      return { data: [], isLoading: false };
+    }
     return { data: membersRef.current };
   },
   useInfiniteQuery: () => ({
@@ -93,7 +102,11 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/workspace/queries", () => ({
   memberListOptions: () => ({ queryKey: ["members"], queryFn: vi.fn() }),
-  workspaceKeys: { list: () => ["workspaces"] },
+  workspaceKeys: {
+    list: () => ["workspaces"],
+    // The local repositories section derives its key from workspaceKeys.all.
+    all: (wsId: string) => ["workspaces", wsId],
+  },
 }));
 
 vi.mock("@multica/core/api", () => ({

@@ -36,6 +36,7 @@ import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
 import { DeleteWorkspaceDialog } from "./delete-workspace-dialog";
+import { WorkspaceLocalDirectorySection } from "./workspace-local-directory-section";
 import { useT } from "../../i18n";
 import {
   SettingsCard,
@@ -463,6 +464,11 @@ export function WorkspaceTab() {
             )}
         </SettingsCard>
       </SettingsSection>
+
+      {/* Agent working folder — per-machine, so it renders for every member
+          rather than only workspace admins: each person configures the folder
+          on their own computer. */}
+      <WorkspaceLocalDirectorySection wsId={workspace.id} />
 
       {/* Danger Zone — gated on the member query settling so the owner-only
           Delete button and the sole-owner Leave guidance don't flash in
